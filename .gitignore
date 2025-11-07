@@ -1,0 +1,40 @@
+# Compiled class files
+*.class
+target/
+*.jar
+*.war
+*.ear
+
+# Log files
+*.log
+logs/
+
+# IDE files
+.idea/
+*.iml
+*.iws
+.vscode/
+.project
+.classpath
+.settings/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment variables - NUNCA commitar credenciais!
+.env
+.env.local
+.env.*.local
+
+# Application properties com credenciais
+application-local.properties
+
+# Maven
+.mvn/
+mvnw
+mvnw.cmd
+
+# Build
+build/
+dist/

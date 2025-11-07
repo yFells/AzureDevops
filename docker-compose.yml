@@ -12,4 +12,13 @@ services:
     environment:
       - SPRING_PROFILES_ACTIVE=prod
       - JAVA_OPTS=-Xmx512m -Xms256m
+      # Variáveis do banco de dados - OBRIGATÓRIAS
+      - SPRING_DATASOURCE_URL=${SPRING_DATASOURCE_URL:-jdbc:mysql://meusql-server-mexico.mysql.database.azure.com:3306/devops_prod?useSSL=true&requireSSL=true&serverTimezone=UTC}
+      - SPRING_DATASOURCE_USERNAME=${SPRING_DATASOURCE_USERNAME:-adminuser}
+      - SPRING_DATASOURCE_PASSWORD=${SPRING_DATASOURCE_PASSWORD}
+      # Configurações adicionais
+      - SPRING_JPA_HIBERNATE_DDL_AUTO=${SPRING_JPA_HIBERNATE_DDL_AUTO:-update}
+      - SPRING_JPA_SHOW_SQL=${SPRING_JPA_SHOW_SQL:-false}
+      - SERVER_PORT=${SERVER_PORT:-8080}
+      - WEBSITES_PORT=${WEBSITES_PORT:-8080}
     restart: always
