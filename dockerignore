@@ -1,0 +1,60 @@
+# Arquivos e diretórios a serem ignorados no build do Docker
+
+# Diretórios de build
+target/
+*.class
+
+# Maven
+.mvn/
+mvnw
+mvnw.cmd
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+.project
+.classpath
+.settings/
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# Documentação
+*.md
+docs/
+ARCHITECTURE.md
+EXAMPLES.md
+INDEX.md
+PROJECT-SUMMARY.md
+QUICK-START.md
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# Testes e scripts
+test-api.sh
+postman-collection.json
+
+# Azure
+azure-pipelines.yml
+
+# Logs
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Outros
+*.bak
+*.swp
+*.tmp
+*~

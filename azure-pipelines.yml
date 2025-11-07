@@ -1,0 +1,268 @@
+# Azure DevOps Pipeline para Spring Boot CRUD Application
+# Grupo de Recursos: devops2_MexicoArriba
+# App Service: meujavaspring
+# ACR: registrogrupo2.azurecr.io
+# MySQL Server: meusql-server-mexico.mysql.database.azure.com
+# Database: devops_prod
+# MySQL User: adminuser
+# Variable Group: devops-variables (contém mysqlPassword)
+
+trigger:
+  branches:
+    include:
+      - main
+      - master
+  paths:
+    exclude:
+      - README.md
+      - docs/*
+
+pool:
+  vmImage: 'ubuntu-latest'
+
+variables:
+  - group: devops-variables  # Variable Group contendo mysqlPassword
+  - name: azureSubscription
+    value: 'Azure-Connection'  # Nome da sua Service Connection no Azure DevOps
+  - name: resourceGroup
+    value: 'devops2_MexicoArriba'
+  - name: appServiceName
+    value: 'meujavaspring'
+  - name: containerRegistry
+    value: 'registrogrupo2.azurecr.io'
+  - name: imageName
+    value: 'springboot-crud-app'
+  - name: imageTag
+    value: '$(Build.BuildId)'
+  - name: mysqlServer
+    value: 'meusql-server-mexico.mysql.database.azure.com'
+  - name: mysqlDatabase
+    value: 'devops_prod'
+  - name: mysqlUser
+    value: 'adminuser'
+
+stages:
+  - stage: Build
+    displayName: 'Build and Test'
+    jobs:
+      - job: BuildJob
+        displayName: 'Build Spring Boot Application'
+        steps:
+          - task: Maven@3
+            displayName: 'Maven Build'
+            inputs:
+              mavenPomFile: 'pom.xml'
+              goals: 'clean package'
+              options: '-DskipTests=false'
+              publishJUnitResults: true
+              testResultsFiles: '**/surefire-reports/TEST-*.xml'
+              javaHomeOption: 'JDKVersion'
+              jdkVersionOption: '1.17'
+              mavenVersionOption: 'Default'
+              mavenOptions: '-Xmx3072m'
+              mavenAuthenticateFeed: false
+              effectivePomSkip: false
+              sonarQubeRunAnalysis: false
+
+          - task: CopyFiles@2
+            displayName: 'Copy JAR to Staging'
+            inputs:
+              SourceFolder: '$(System.DefaultWorkingDirectory)/target'
+              Contents: '*.jar'
+              TargetFolder: '$(Build.ArtifactStagingDirectory)'
+
+          - task: PublishBuildArtifacts@1
+            displayName: 'Publish Artifact'
+            inputs:
+              PathtoPublish: '$(Build.ArtifactStagingDirectory)'
+              ArtifactName: 'drop'
+              publishLocation: 'Container'
+
+  - stage: BuildDocker
+    displayName: 'Build Docker Image'
+    dependsOn: Build
+    condition: succeeded()
+    jobs:
+      - job: DockerBuild
+        displayName: 'Build and Push Docker Image'
+        steps:
+          - task: DownloadBuildArtifacts@1
+            displayName: 'Download Artifact'
+            inputs:
+              buildType: 'current'
+              downloadType: 'single'
+              artifactName: 'drop'
+              downloadPath: '$(System.ArtifactsDirectory)'
+
+          - task: AzureCLI@2
+            displayName: 'Get ACR Credentials and Build/Push Image'
+            inputs:
+              azureSubscription: '$(azureSubscription)'
+              scriptType: 'bash'
+              scriptLocation: 'inlineScript'
+              inlineScript: |
+                echo "Getting ACR credentials..."
+                ACR_USERNAME=$(az acr credential show --name registrogrupo2 --resource-group devops2_MexicoArriba --query username -o tsv)
+                ACR_PASSWORD=$(az acr credential show --name registrogrupo2 --resource-group devops2_MexicoArriba --query passwords[0].value -o tsv)
+                
+                echo "Logging into ACR..."
+                echo $ACR_PASSWORD | docker login registrogrupo2.azurecr.io --username $ACR_USERNAME --password-stdin
+                
+                echo "Building Docker image..."
+                docker build -t registrogrupo2.azurecr.io/$(imageName):$(imageTag) \
+                  -t registrogrupo2.azurecr.io/$(imageName):latest \
+                  -f $(Build.SourcesDirectory)/Dockerfile \
+                  $(Build.SourcesDirectory)
+                
+                echo "Pushing image to ACR..."
+                docker push registrogrupo2.azurecr.io/$(imageName):$(imageTag)
+                docker push registrogrupo2.azurecr.io/$(imageName):latest
+                
+                echo "✅ Images pushed successfully!"
+                echo "  - registrogrupo2.azurecr.io/$(imageName):$(imageTag)"
+                echo "  - registrogrupo2.azurecr.io/$(imageName):latest"
+
+  - stage: Deploy
+    displayName: 'Deploy to Azure'
+    dependsOn: BuildDocker
+    condition: succeeded()
+    jobs:
+      - job: DeployApp
+        displayName: 'Deploy to App Service'
+        steps:
+                - task: AzureWebAppContainer@1
+                  displayName: 'Deploy Container to App Service'
+                  inputs:
+                    azureSubscription: '$(azureSubscription)'
+                    appName: '$(appServiceName)'
+                    resourceGroupName: '$(resourceGroup)'
+                    imageName: 'registrogrupo2.azurecr.io/$(imageName):$(imageTag)'
+
+                - task: AzureAppServiceSettings@1
+                  displayName: 'Configure App Settings'
+                  inputs:
+                    azureSubscription: '$(azureSubscription)'
+                    appName: '$(appServiceName)'
+                    resourceGroupName: '$(resourceGroup)'
+                    appSettings: |
+                      [
+                        {
+                          "name": "SPRING_DATASOURCE_URL",
+                          "value": "jdbc:mysql://$(mysqlServer):3306/$(mysqlDatabase)?useSSL=true&requireSSL=true&serverTimezone=UTC",
+                          "slotSetting": false
+                        },
+                        {
+                          "name": "SPRING_DATASOURCE_USERNAME",
+                          "value": "$(mysqlUser)",
+                          "slotSetting": false
+                        },
+                        {
+                          "name": "SPRING_DATASOURCE_PASSWORD",
+                          "value": "$(mysqlPassword)",
+                          "slotSetting": false
+                        },
+                        {
+                          "name": "SPRING_JPA_HIBERNATE_DDL_AUTO",
+                          "value": "update",
+                          "slotSetting": false
+                        },
+                        {
+                          "name": "SPRING_JPA_SHOW_SQL",
+                          "value": "false",
+                          "slotSetting": false
+                        },
+                        {
+                          "name": "SERVER_PORT",
+                          "value": "8080",
+                          "slotSetting": false
+                        },
+                        {
+                          "name": "WEBSITES_PORT",
+                          "value": "8080",
+                          "slotSetting": false
+                        }
+                      ]
+
+                - task: AzureAppServiceManage@0
+                  displayName: 'Restart App Service'
+                  inputs:
+                    azureSubscription: '$(azureSubscription)'
+                    Action: 'Restart Azure App Service'
+                    WebAppName: '$(appServiceName)'
+                    ResourceGroupName: '$(resourceGroup)'
+
+  - stage: HealthCheck
+    displayName: 'Health Check'
+    dependsOn: Deploy
+    condition: succeeded()
+    jobs:
+      - job: VerifyDeployment
+        displayName: 'Verify Application Health'
+        steps:
+          - task: PowerShell@2
+            displayName: 'Check API Health'
+            inputs:
+              targetType: 'inline'
+              script: |
+                $url = "https://$(appServiceName).azurewebsites.net/api/products"
+                $maxAttempts = 10
+                $attemptCount = 0
+                $success = $false
+                
+                Write-Host "Aguardando aplicação iniciar..."
+                Start-Sleep -Seconds 30
+                
+                while ($attemptCount -lt $maxAttempts -and -not $success) {
+                    try {
+                        $attemptCount++
+                        Write-Host "Tentativa $attemptCount de $maxAttempts..."
+                        
+                        $response = Invoke-WebRequest -Uri $url -Method Get -TimeoutSec 10
+                        
+                        if ($response.StatusCode -eq 200) {
+                            Write-Host "✅ Aplicação está funcionando corretamente!"
+                            Write-Host "Status Code: $($response.StatusCode)"
+                            $success = $true
+                        }
+                    }
+                    catch {
+                        Write-Host "⚠️ Tentativa falhou: $($_.Exception.Message)"
+                        if ($attemptCount -lt $maxAttempts) {
+                            Write-Host "Aguardando 15 segundos antes da próxima tentativa..."
+                            Start-Sleep -Seconds 15
+                        }
+                    }
+                }
+                
+                if (-not $success) {
+                    Write-Host "❌ Falha ao verificar saúde da aplicação após $maxAttempts tentativas"
+                    exit 1
+                }
+              failOnStderr: false
+
+          - task: PowerShell@2
+            displayName: 'Display Deployment Info'
+            inputs:
+              targetType: 'inline'
+              script: |
+                Write-Host "=========================================="
+                Write-Host "✅ DEPLOYMENT CONCLUÍDO COM SUCESSO!"
+                Write-Host "=========================================="
+                Write-Host ""
+                Write-Host "📦 Informações do Deploy:"
+                Write-Host "  • Resource Group: $(resourceGroup)"
+                Write-Host "  • App Service: $(appServiceName)"
+                Write-Host "  • Container Registry: $(containerRegistry)"
+                Write-Host "  • Image: $(imageName):$(imageTag)"
+                Write-Host "  • MySQL Server: $(mysqlServer)"
+                Write-Host "  • Database: $(mysqlDatabase)"
+                Write-Host ""
+                Write-Host "🌐 URLs da Aplicação:"
+                Write-Host "  • App URL: https://$(appServiceName).azurewebsites.net"
+                Write-Host "  • API Endpoint: https://$(appServiceName).azurewebsites.net/api/products"
+                Write-Host ""
+                Write-Host "🐳 Docker Image:"
+                Write-Host "  • $(containerRegistry)/$(imageName):$(imageTag)"
+                Write-Host "  • $(containerRegistry)/$(imageName):latest"
+                Write-Host ""
+                Write-Host "=========================================="
